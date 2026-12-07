@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# CUDA / C++ build artifacts
+*.so
+*.so.tmp
+*.o
+*.cubin
+*.ptx
+build.log
+
+# Data, donor libraries, checkpoints, and run outputs
+data/
+results/
+runtime/
+*.npz
+*.npy
+*.pkl
+*.pt
+*.jsonl
+
+# LaTeX auxiliary files (report/)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+report/arxiv-source.tar.gz
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

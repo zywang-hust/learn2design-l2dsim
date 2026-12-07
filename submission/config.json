@@ -1,0 +1,8 @@
+{
+  "tr_script": "pipeline/refine.py",
+  "tr_args": ["--vscan", "1", "--clone", "0.021:0.01:0.03:300:1:3", "--bnd", "2", "--gmin", "1e-15",
+              "--fdh", "1e-4", "--clonefix", "1", "--hop", "0.3:30:200:1e-6:1"],
+  "pipeline_args": [],
+  "reserve": 90,
+  "budget": 14400
+}

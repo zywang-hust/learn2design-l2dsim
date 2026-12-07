@@ -1,0 +1,396 @@
+%!TEX program = xelatex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\usepackage[a4paper,top=18mm,bottom=18mm,left=25mm,right=25mm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{newtxtext,newtxmath}
+\usepackage{bm}
+\ifxetex
+  \usepackage{xeCJK}
+  \defaultfontfeatures{}
+  \IfFontExistsTF{STSongti-SC-Regular}{%
+    \setCJKmainfont{STSongti-SC-Regular}%
+    \setCJKsansfont{STSongti-SC-Regular}%
+    \setCJKmonofont{STSongti-SC-Regular}%
+  }{%
+    \setCJKmainfont{FandolSong-Regular.otf}%
+    \setCJKsansfont{FandolSong-Regular.otf}%
+    \setCJKmonofont{FandolSong-Regular.otf}%
+  }
+  \newcommand{\zh}[1]{#1}
+\else
+  \usepackage[T1]{fontenc}
+  \usepackage{CJKutf8}
+  \newcommand{\zh}[1]{\begin{CJK*}{UTF8}{gbsn}#1\end{CJK*}}
+\fi
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage{xcolor}
+\usepackage{xurl}
+\urlstyle{same}
+\usepackage[colorlinks=true,linkcolor=linkblue,citecolor=linkblue,urlcolor=linkblue]{hyperref}
+
+\definecolor{linkblue}{RGB}{31,78,156}
+\definecolor{stageblue}{RGB}{42,120,214}
+\definecolor{stageorange}{RGB}{235,104,52}
+\definecolor{stagegray}{RGB}{140,138,133}
+\definecolor{textgray}{RGB}{74,74,74}
+
+\hypersetup{
+  pdftitle={L2DSim: Designing Gravitational-Wave Detectors with Thousandfold Faster Simulation},
+  pdfauthor={Zhiyao Wang, Yuchen Yu}
+}
+
+\setlength{\parindent}{1.2em}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.45}
+\renewcommand{\textfraction}{0.10}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{8pt plus 2pt minus 1pt}{3pt plus 1pt}
+
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\subsection}{0pt}{6pt plus 2pt minus 1pt}{2pt plus 1pt}
+
+\titleformat{\paragraph}[runin]{\normalsize\bfseries}{}{0pt}{}[.]
+\titlespacing*{\paragraph}{0pt}{4.8pt plus 1pt minus 1pt}{0.6em}
+
+\captionsetup{font=footnotesize,labelfont=bf,labelsep=period,skip=5pt}
+
+\begin{document}
+\suppressfloats[t]
+
+\begin{center}
+  {\LARGE\bfseries L2DSim: Designing Gravitational-Wave Detectors\\[3pt]
+  with Thousandfold Faster Simulation\par}
+  \vspace{8pt}
+  {\large Zhiyao Wang (\zh{王致尧})$^{1}$\hspace{1.3em}Yuchen Yu (\zh{于雨辰})$^{2}$\par}
+  \vspace{4pt}
+  {\normalsize $^{1}$ModelBest Inc. (\zh{面壁智能})\hspace{1.2em}$^{2}$National University of Singapore\par}
+  \vspace{2pt}
+  {\small \href{mailto:wangzhiyao2004@gmail.com}{wangzhiyao2004@gmail.com}\par}
+  \vspace{4pt}
+  {\normalsize Learn2Design 2026 (NeurIPS 2026 Competition Workshop) $\;\cdot\;$ 3rd Place of 110 Participants\par}
+  \vspace{2pt}
+  {\small Code: \url{https://github.com/zywang-hust/learn2design-l2dsim}\par}
+\end{center}
+\vspace{1pt}
+
+\begin{quote}\small
+\noindent\textbf{Abstract.}\hspace{0.6em}Learn2Design 2026 asks for an algorithm that designs a gravitational-wave interferometer on an unseen topology within 4\,h on one H100 GPU, where the official objective costs about 0.3\,s per call. Because the topology fixes every linear system's sparsity, each can be reduced symbolically once and solved in fused double-precision GPU kernels where the loss and its adjoint gradient share one factorisation. Our simulator L2DSim evaluates the loss in 0.24\,ms ($1{,}262\times$ faster), matching the official loss to a median error of $7\times 10^{-12}$. This speed enables trust-region Newton refinement, population search and transfer from an offline re-optimised design library. On the ten hidden Round-3 topologies, a pre-final version reaches $-0.765$ in 20\,min on one H100 (vs.\ $-0.540$ in 4\,h for the Round-3 leader). In the official final-round evaluation (4\,h, H100), our submission placed 3rd of 110 participants at $-0.904 \pm 0.012$ on the ten official topologies and $-0.894 \pm 0.005$ on the 50-topology top-10 benchmark.
+\end{quote}
+\vspace{2pt}
+
+\section{Introduction}
+
+Each Learn2Design task~\cite{l2d} fixes a $3\times 3$ grid of mirrors, beamsplitters, lasers and detectors and asks for its 174--207 continuous parameters $x$, such as reflectivities, tunings, masses, lengths and laser powers. The objective compares the strain sensitivity $S$ with that of the Voyager design~\cite{voyager} at 50 logarithmically spaced frequencies from 20\,Hz to 5\,kHz,
+\begin{equation}
+  \mathcal{L}(x) = \frac{1}{50}\sum_{i=1}^{50}\log_{10}\frac{S(f_i; x)}{S_{\mathrm{V}}(f_i)},
+  \quad x \in [\ell, u],
+  \quad P_j(x) \le P_j^{\max}\text{ for every surface and detector } j,
+\end{equation}
+with box bounds $[\ell, u]$ and power limits of 3.5\,MW on coated surfaces, 2\,kW on uncoated ones and 10\,mW on detectors. A loss of $-1$ is a tenfold gain in geometric-mean sensitivity over Voyager. The score of a task is the best feasible official loss reached within 4\,h on one GPU.
+
+The official objective, a JAX~\cite{jax} implementation of Differometor~\cite{diff}, costs about 0.3\,s per call on the H100, which allows roughly $5\times 10^4$ sequential evaluations in 4\,h. Two properties make this cost decisive. Good solutions lie in narrow, curved valleys along the power limits, where four of about 190 parameters can carry 90\% of the squared gradient. Newton steps follow such valleys where first-order steps stall, but a finite-difference Hessian in $n$ parameters costs $2n$ gradients, or 1--1.5\,min per iteration with the official objective. Designs also couple light and mirror motion across the whole instrument, so they transfer between topologies only as complete designs and must be re-optimised from many starts. With L2DSim, one Newton iteration takes 56\,ms (Figure~\ref{fig:speed}b). Section~\ref{sec:sim} describes L2DSim, Section~\ref{sec:search} the search built on it (Figure~\ref{fig:overview}), and Section~\ref{sec:exp} our ablations together with the Round-3 and official Round-4 results.
+
+\begin{figure}[!b]
+\centering
+\begin{tikzpicture}[x=1mm,y=0.95mm,>=Latex]
+  % Top four stage boxes (each 37 mm x 22 mm, gap 4 mm; total 160 mm)
+  \draw[line width=0.5pt,draw=stagegray,fill=white,rounded corners=2.5pt]
+    (0,0) rectangle (37,-22);
+  \node[anchor=north,align=center,font=\scriptsize,inner sep=0pt] at (18.5,-2.1) {%
+    \textbf{Library transfer}\\[1.5pt]
+    11,569 designs mapped\\
+    onto the task\\
+    $\to$ 8,192 starts};
+  \node[anchor=south,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (18.5,-19.8) {CPU, $\sim$15\,s};
+
+  \draw[line width=0.5pt,draw=stageblue,fill=stageblue!9,rounded corners=2.5pt]
+    (41,0) rectangle (78,-22);
+  \node[anchor=north,align=center,font=\scriptsize,inner sep=0pt] at (59.5,-2.1) {%
+    \textbf{Screening}\\[1.5pt]
+    scale-aware Adam,\\
+    successive halving\\
+    $\to$ 6 endpoints};
+  \node[anchor=south,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (59.5,-19.8) {GPU, $\sim$3.5\,min};
+
+  \draw[line width=0.5pt,draw=stageblue,fill=stageblue!18,rounded corners=2.5pt]
+    (82,0) rectangle (119,-22);
+  \node[anchor=north,align=center,font=\scriptsize,inner sep=0pt] at (100.5,-2.1) {%
+    \textbf{Refinement}\\[1.5pt]
+    trust-region Newton,\\
+    population of six starts\\
+    $\to$ best design};
+  \node[anchor=south,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (100.5,-19.8) {GPU, remaining budget};
+
+  \draw[line width=0.5pt,draw=stageorange,fill=stageorange!10,rounded corners=2.5pt]
+    (123,0) rectangle (160,-22);
+  \node[anchor=north,align=center,font=\scriptsize,inner sep=0pt] at (141.5,-2.1) {%
+    \textbf{Official objective}\\[1.5pt]
+    verifies and logs\\
+    candidates, never\\
+    optimised directly};
+  \node[anchor=south,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (141.5,-19.8) {$\sim$5,000 calls};
+
+  % Horizontal arrows between stages
+  \draw[line width=0.5pt,draw=textgray,-{Latex[length=3.2pt,width=3pt]}] (37,-11) -- (41,-11);
+  \draw[line width=0.5pt,draw=textgray,-{Latex[length=3.2pt,width=3pt]}] (78,-11) -- (82,-11);
+  \draw[line width=0.5pt,draw=textgray,densely dashed,-{Latex[length=3.2pt,width=3pt]}] (119,-11) -- (123,-11);
+
+  % L2DSim bar below Screening + Refinement (4 mm vertical gap)
+  \draw[line width=0.5pt,draw=stageblue,fill=stageblue!9,rounded corners=2.5pt]
+    (41,-26) rectangle (119,-32);
+  \node[font=\scriptsize,inner sep=0pt] at (80,-29) {%
+    \textbf{L2DSim}: reduced system, fused GPU kernels, 0.24\,ms per loss};
+
+  % Upward blue arrows from L2DSim bar
+  \draw[line width=0.5pt,draw=stageblue,-{Latex[length=3.2pt,width=3pt]}] (59.5,-26) -- (59.5,-22);
+  \draw[line width=0.5pt,draw=stageblue,-{Latex[length=3.2pt,width=3pt]}] (100.5,-26) -- (100.5,-22);
+
+  % Timeline bar (y = -34.5 .. -38.5; 3.75 min = 22.5 mm on 0..7 min = 42 mm scale)
+  \draw[line width=0.5pt,draw=stagegray,fill=white] (0,-34.5) rectangle (1.5,-38.5);
+  \draw[line width=0.5pt,draw=stageblue,fill=stageblue!9] (1.5,-34.5) rectangle (22.5,-38.5);
+  \draw[line width=0.5pt,draw=stageblue,fill=stageblue!18] (22.5,-34.5) rectangle (160,-38.5);
+
+  % Axis break slashes at x = 42 mm
+  \fill[white] (41.1,-38.9) -- (42.1,-34.1) -- (42.9,-34.1) -- (41.9,-38.9) -- cycle;
+  \draw[line width=0.4pt,draw=textgray] (41.1,-38.9) -- (42.1,-34.1) (41.9,-38.9) -- (42.9,-34.1);
+
+  % Ticks below bar
+  \draw[line width=0.5pt,draw=stagegray] (0.25,-38.5) -- (0.25,-39.5);
+  \draw[line width=0.5pt,draw=stagegray] (42.0,-38.5) -- (42.0,-39.5);
+  \draw[line width=0.5pt,draw=stagegray] (159.75,-38.5) -- (159.75,-39.5);
+
+  % Timeline labels
+  \node[font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (12.0,-36.5) {3.5\,min};
+  \node[font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (101.0,-36.5) {236\,min};
+  \node[anchor=north west,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (0,-40.2) {0};
+  \node[anchor=north,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (42.0,-40.2) {7\,min};
+  \node[anchor=north east,font=\scriptsize\itshape,text=textgray,inner sep=0pt] at (160,-40.2) {4\,h};
+\end{tikzpicture}
+\caption{Overview of our method. Blue stages run on L2DSim; a background watcher asynchronously verifies and logs new incumbents on the official objective ($\sim$5,000 calls over 4\,h). The bar splits the 4\,h budget (first 7\,min magnified).}
+\label{fig:overview}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig2_simulator.pdf}
+\caption{The simulator. (a)~Sparsity of the signal matrix on one Round-3 topology before and after symbolic elimination, drawn to the same scale, and the elimination order. (b)~Loss and gradient share one factorisation per (design, frequency); blue boxes run in the fused kernels.}
+\label{fig:sim}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Simulator cost per design on the H100: batch 1, median over the ten Round-3 topologies.}
+\label{tab:sim}
+\footnotesize
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{loss} & \multicolumn{3}{c}{loss + gradient} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+implementation & time (ms) & speed-up & time (ms) & speed-up & kernels per call \\
+\midrule
+official objective$^{a}$ & 299 & $1\times$ & 248 & $1\times$ & 1,241 \\
+reduced system, XLA kernels & 0.570 & $526\times$ & 1.35 & $183\times$ & 343 \\
+\textbf{reduced system, fused kernels} & \textbf{0.237} & $\bm{1{,}262\times}$ & \textbf{0.494} & $\bm{502\times}$ & \textbf{41} \\
+\bottomrule
+\end{tabular*}
+\vspace{3.5pt}
+\parbox{\textwidth}{\scriptsize Speed-up: ratio of medians; per topology, fused kernels reach 1,236--1,325$\times$ (loss) and 490--535$\times$ (loss + gradient). Kernels: one topology, batch 32 for the reduced system. $^{a}$\,The loss alone is slower because XLA runs its complex128 scatters as serial loops.}
+\end{table}
+
+\paragraph{Related work} FINESSE~\cite{freise} solves one sparse linear system per frequency; Differometor~\cite{diff} makes this differentiable and enabled automated topology discovery~\cite{krenn}. We build on adjoint design~\cite{giles}, batched GPU factorisation~\cite{haidar}, level-scheduled elimination~\cite{anderson} and latency analysis of GPU kernels~\cite{roofline,volkov}.
+
+\section{A fast differentiable simulator}\label{sec:sim}
+
+\subsection{Symbolic reduction}
+
+At every call and frequency, the official objective assembles a sparse complex system over all port fields, sidebands and suspension unknowns; on a Round-3 topology, its dense LU factorisation takes 220 of the 299\,ms per call, and assembly by serial scatter operations most of the rest. Because the topology fixes this structure, we write each entry as a polynomial in a few quantities of each component and eliminate auxiliary unknowns, such as suspension forces, exactly. The carrier system shrinks from 286 to 112 unknowns and the signal system from 747 to 224 (Figure~\ref{fig:sim}a). The strain-signal and two laser-noise setups share one signal matrix $A$ and differ only in their right-hand sides $b_k$ ($k \in \{\mathrm{q}, \mathrm{ampl}, \mathrm{freq}\}$). With readout vector $c_s$, quantum-noise transfer map $T$ and noise covariance $N$, one adjoint solve per frequency yields all three responses and the quantum noise~\cite{giles}:
+\begin{equation}
+  w = A^{-H} c_s, \qquad s_k = w^H b_k, \qquad \sigma^2 \propto \operatorname{Re}(u^H N u), \qquad u = T^H w,
+\end{equation}
+from which $S(f) = \sqrt{\sigma^2 + (4\times 10^{-9}|s_{\mathrm{ampl}}|)^2 + (10^{-8} f |s_{\mathrm{freq}}|)^2}\,/\,|s_{\mathrm{q}}|$ (using the same scaling constants as Differometor~\cite{diff}). The elimination order is planned once per topology: each level eliminates mutually unconnected unknowns in parallel~\cite{anderson}, and after 12 levels a dense block of 34 unknowns remains for LU with partial pivoting. The elimination plan and polynomials compile into integer tables in about 1\,s per topology (with 2--3\,min of one-time JAX/XLA cold compilation inside the 4\,h budget), so one kernel serves every topology.
+
+\subsection{Fused GPU kernels}
+
+Compiled by XLA (JAX's compiler), a loss-and-gradient call on the reduced system runs as hundreds of small kernels, each incurring a round trip to off-chip memory. We instead implement the reduced carrier and signal solvers as double-precision (\texttt{float64}/\texttt{complex128}, split real/imaginary) CUDA C++ kernels registered in JAX via XLA FFI with \texttt{custom\_vjp}, giving each (design, frequency) system one thread block~\cite{haidar} and keeping the matrix in on-chip shared memory throughout. The gradient reuses the factors: given the reverse-mode cotangent $\bar{w} = \partial\mathcal{L}/\partial\operatorname{Re}(w) + i\,\partial\mathcal{L}/\partial\operatorname{Im}(w)$, one more solve gives $\lambda = A^{-1}\bar{w}$, and each component quantity gathers its terms $-w_a \lambda_b^*$ in a fixed order, so the output is deterministic. Replayed as a CUDA graph (a recorded launch sequence), a call needs 41 kernel launches instead of 343, and the $2n$ gradients of a Hessian run in one batched launch (Figure~\ref{fig:sim}b). Reduction gives a factor of 526 and fusion a further 2.4 (Table~\ref{tab:sim}, Figure~\ref{fig:speed}a).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig3_speed.pdf}
+\caption{Simulator speed on the H100. (a)~One loss call, median over ten Round-3 topologies. (b)~One refinement iteration on one Round-3 topology before and after tuning, and the time each change saves, measured separately (share of the total). (c)~Gain in best feasible loss from tuning, 30 development topologies, mean $\pm 1$\,s.e.m.; counts: topologies where tuning helps\,/\,hurts.}
+\label{fig:speed}
+\end{figure}
+
+\subsection{Tuning for latency}
+
+Before tuning, the factorisation kernel takes 35\% of the GPU time of a loss-and-gradient call but reaches only 13\% of peak memory bandwidth, so latency rather than bandwidth limits it~\cite{roofline}. By Little's law, a multiprocessor with $W$ resident warps, each issuing one instruction every $L$ cycles, executes $I$ warp instructions in $T \approx IL/W$ cycles, provided $W/L$ stays well below its issue limit of 4 per cycle~\cite{volkov}. Shared memory limits $W$ to 24, and of the $L \approx 20$ cycles between instructions, barriers account for 7.6, with global and shared-memory loads accounting for most of the remainder. Writing each factor once (after its last update) and prefetching the next elimination level's records before each barrier shorten $L$ ($1.13\times$ at batch 512); simpler gradient kernels reduce $I$ ($1.06\times$). Increasing $W$ yields minimal benefit: with larger thread blocks, each barrier waits for more warps, which lengthens $L$ and cancels most of the gain. Most of the saving lies outside the kernels (Figure~\ref{fig:speed}b): the finite-difference Hessian's inputs are built on the GPU, all work is dispatched before any result is read back, and the compiled loss drops redundant additions and scatters.
+
+A refinement iteration becomes $1.44\times$ faster (Figure~\ref{fig:speed}b), and $1.54\times$ on a second topology. The speedup delivers its largest gains early in the budget—outperforming the untuned implementation on all 30 development topologies at 5\,min as screening (Section~\ref{sec:search}) completes sooner—before both variants converge to comparable loss levels by 20\,min (Figure~\ref{fig:speed}c).
+
+\subsection{Exactness}
+
+At 540 points on 30 topologies, L2DSim differs from the official loss by a median of $7\times 10^{-12}$ (99th percentile $6\times 10^{-8}$) and from the official gradient by a median relative error of $3\times 10^{-11}$; feasibility verdicts always agree. The largest differences occur at condition numbers of $10^{26}$--$10^{30}$, where a 256-bit re-solve places L2DSim within $2\times 10^{-9}$ of the exact loss. All reported scores are official-objective values.
+
+\section{Search strategy}\label{sec:search}
+
+The search has three stages (Figure~\ref{fig:overview}): library designs are mapped onto the target topology, a short first-order optimisation (\emph{screening}) narrows thousands of these starts to a few, and trust-region Newton refinement improves the few as a population.
+
+\paragraph{Design library and transfer} We transfer complete designs because the mirrors act together. In an earlier library snapshot, 927 of the 934 topologies with a best loss below $-0.1$ are dominated by the signal gain $G$, the mean $\log_{10}$ signal-to-carrier ratio, which depends on mirror motion; making all light mirrors heavy at once raises the loss by a median of 0.91 more than making each heavy alone. Of the 11,678 topologies in the public $3\times 3$ corpus, only 34 have a design with negative loss. We first bootstrapped 1,032 additional random topologies offline and then re-optimised 10,576 of the public-corpus topologies with the same screening and Newton refinement (moving their median best loss from $+2.35$ to $-0.65$; building the library took about 380 GPU-hours on a 16-GPU B200 cluster). Keeping each topology's single best design below 0.1 across the merged pool yields a compact library of 11,569 designs. A library design is mapped onto the target under each of the eight symmetries of the grid, with laser powers rescaled to their limit. Two sets of 4,096 starts are formed from library designs with source loss below 0 and below 0.1, respectively, each retaining the mapped designs of lowest target loss.
+
+\begin{table}[t]
+\begin{minipage}[t]{0.345\textwidth}
+\captionsetup{justification=raggedright,singlelinecheck=false}
+\caption{Round-3 leaderboard: mean best feasible loss (pre-final method).}
+\label{tab:leader}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+entry & budget & loss \\
+\midrule
+public leader (H100) & 4\,h & $-0.540$ \\
+best per task (H100) & 4\,h & $-0.569$ \\
+\textbf{ours (H100)} & \textbf{20\,min} & $\bm{-0.765}$ \\
+\textbf{ours$^{*}$} & \textbf{1\,h} & $\bm{-0.862}$ \\
+\bottomrule
+\end{tabular*}
+\vspace{3.5pt}
+{\scriptsize $^{*}$\,Run on a faster internal GPU; all other rows ran on one H100.\par}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.625\textwidth}
+\captionsetup{justification=raggedright,singlelinecheck=false}
+\caption{Ablations: paired mean change in best feasible loss, $\pm 1$\,s.e.m.\ (negative is better); \emph{better}: topologies where the change helps.}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+change & set (topologies) & budget & $\Delta$ loss & better \\
+\midrule
+re-optimised library & Round-3 (8) & 20\,min & $-0.037 \pm 0.013$ & 7/8 \\
+bound-aware Newton step & development (30) & 20\,min & $-0.067 \pm 0.011$ & 27/30 \\
+4\,h refinement schedule & Round-3 (4) & 4\,h & $-0.072 \pm 0.007$ & 4/4 \\
+tuned simulator & development (30) & 5\,min & $-0.145 \pm 0.024$ & 30/30 \\
+final vs.\ previous & validator (8) & 20\,min & $-0.044 \pm 0.015$ & 7/8 \\
+final vs.\ previous & random (16) & 4\,h & $-0.046 \pm 0.012$ & 14/16 \\
+\bottomrule
+\end{tabular*}
+\end{minipage}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig4_results.pdf}
+\caption{Mean best feasible official loss. (a)~30 development topologies, initial to previous version. (b)~Loss at 20\,min per development topology; below the diagonal, the previous version is better. (c)~Ten Round-3 topologies: our 1\,h internal-GPU run, our 20\,min H100 run (square) and the two best competitors (4\,h, H100); the dotted line is the leader's 4\,h score, which our 1\,h run reaches at 4.3\,min.}
+\label{fig:results}
+\end{figure}
+
+\paragraph{Scale-aware screening} Parameters are mapped to order-one quantities (logit reflectivity, log mass and length, tuning modulo its period). In these transformed coordinates, we optimise $u$ in $x = x_0 + \delta \odot u$ around a start $x_0$, where $\delta_i$ is the step in coordinate $i$ that changes the loss by 0.01, found by bisection. One Adam~\cite{adam} learning rate then serves all coordinates, whose sensitivities span seven decades. Successive halving~\cite{sh} cuts each set to 128, 32 and then 16 starts, recomputing $\delta$ every 200 steps; the six best distinct results are refined.
+
+\paragraph{Trust-region refinement} Newton steps follow the valleys where first-order steps stall. In an early diagnostic on the Round-3 topologies starting from identical pre-library screening endpoints, 30\,min of Newton refinement lowers the mean loss from $-0.159$ to $-0.351$, whereas gradient descent improves it by 0.004. Each iteration forms a central-difference Hessian in $u$ over a start's roughly 115 free coordinates (excluding coordinates held at an active box bound with outward-pointing gradient); a fixed-point map rescales laser powers to the active power-limit boundary (accounting for fixed local oscillators), which removes the power constraint. We solve the subproblem by the Mor\'e--Sorensen method~\cite{more,nocedal} for several radii in one batched call and fix coordinates that a step would push past a bound, so accepted steps stay feasible.
+
+\paragraph{Population} Runs differ mostly by basin, so the six starts form a go-with-the-winners population~\cite{gww}: every 300\,s, any start that stalls or trails the best by over 0.01 is replaced by a perturbed copy of the best. A background watcher asynchronously verifies and logs improving candidates on the official objective while search continues on L2DSim.
+
+\section{Experiments}\label{sec:exp}
+
+\paragraph{Setup} The \emph{Round-3} set is the ten hidden third-round topologies. The \emph{development} set comprises the 30 topologies used during development; eight of them (the \emph{validator} set) were also evaluated in the organisers' 20\,min submission validator. The \emph{random} set comprises 32 held-out topologies run for 4\,h each on an H100 (16 of which were also run with the previous version for paired comparison). The development and Round-3 runs evaluate our pre-final method; our submitted \emph{final method} adds the final design library and 4\,h refinement schedule to the \emph{previous version}. Each ablation in Table~\ref{tab:ablation} evaluates paired differences on the topology subset corresponding to its development stage and time budget.
+
+\paragraph{Round-3 comparison and ablations} On the ten Round-3 topologies, our 20\,min H100 run beats the public leader's 4\,h H100 result by 0.225 and is better on all ten tasks; our 1\,h run beats the best entry on every task, by 0.293 on average (Table~\ref{tab:leader}, Figure~\ref{fig:results}c). Table~\ref{tab:ablation} isolates each component: bound-aware Newton steps gain $-0.067$ across 27/30 development topologies at 20\,min, the 4\,h refinement schedule gains $-0.072$ across 4/4 Round-3 topologies, and the final method improves over the previous version by $-0.046$ across 14/16 random topologies at 4\,h. On the development set (Figure~\ref{fig:results}a,b), the re-optimised library, the population and bound-aware Newton steps together drive the gain from the initial version; across all 32 random topologies, the final method reaches $-0.855$ at 20\,min and $-0.889$ at 4\,h on one H100.
+
+\paragraph{Official final-round evaluation} Table~\ref{tab:round4} summarises the organisers' official Round-4 evaluation (4\,h per task on one H100 GPU, 110 participants)~\cite{l2d}. Our submitted final method placed \textbf{3rd overall} at $-0.904 \pm 0.012$ across the ten official hidden topologies (median $-0.892$, best task $-0.998$, 0 failed runs, 99.99\% feasible logged evaluations), ahead of 4th place by 0.115. On the organisers' extended 50-topology top-10 benchmark, it again ranked 3rd at $-0.894 \pm 0.005$ (50/50 runs succeeded, 99.996\% feasible logged evaluations), closely matching our internal 32-topology H100 estimate of $-0.889$. Because optimisation runs entirely on L2DSim, our submission issues only $\sim$5,000 official calls per task solely for asynchronous candidate verification, rather than optimising the official objective directly.
+
+\begin{table}[t]
+\centering
+\caption{Official Round-4 evaluation (4\,h per task on one H100 GPU, 110 participants): top five teams, mean best feasible official loss $\pm 1$\,s.e.m.\ and mean official objective calls per task~\cite{l2d}.}
+\label{tab:round4}
+\footnotesize
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}clrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{10 official topologies} & \multicolumn{2}{c}{50-topology top-10 benchmark} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+rank & team & loss (mean $\pm$ s.e.m.) & official calls & loss (mean $\pm$ s.e.m.) & official calls \\
+\midrule
+1 & seament & $-0.935 \pm 0.015$ & 136,524 & $-0.940 \pm 0.006$ & 136,636 \\
+2 & asuka & $-0.915 \pm 0.011$ & 794 & $-0.922 \pm 0.004$ & 827 \\
+\textbf{3} & \textbf{wzyfromhust (ours)} & $\bm{-0.904 \pm 0.012}$ & \textbf{4,934} & $\bm{-0.894 \pm 0.005}$ & \textbf{5,120} \\
+4 & judewallis & $-0.789 \pm 0.018$ & 2,557 & $-0.780 \pm 0.009$ & 2,614 \\
+5 & penntagon & $-0.689 \pm 0.011$ & 850 & $-0.707 \pm 0.008$ & 966 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section{Conclusion}
+
+By exploiting the structure that the topology fixes, L2DSim evaluates the official objective three orders of magnitude faster, enabling trust-region Newton refinement, population search and large-scale offline library transfer within the 4\,h GPU budget. Our submitted algorithm placed 3rd of 110 participants in Learn2Design 2026 ($-0.904 \pm 0.012$ on the ten official topologies and $-0.894 \pm 0.005$ on the 50-topology top-10 benchmark). More broadly, compiling fixed-topology sparsity into fused GPU kernels makes second-order optimisation and large-scale design transfer practical for differentiable physical simulators with static graph structure.
+
+{\footnotesize
+\let\oldthebibliography\thebibliography
+\renewcommand{\thebibliography}[1]{%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{0.5pt plus 0.5pt}%
+  \setlength{\parskip}{0pt}%
+}
+\begin{thebibliography}{16}
+
+\bibitem{l2d}
+J.~Klimesch et al. Learn2Design 2026: a physics experiment design competition for gravitational wave detectors. \emph{NeurIPS 2026 Competition Workshop}, 2026. \url{https://www.learn2design2026.com/}; evaluation data at \url{https://github.com/artificial-scientist-lab/Learn2Design-2026}.
+
+\bibitem{diff}
+J.~Klimesch, Y.~Drori, R.~X.~Adhikari, M.~Krenn. Differometor: a differentiable interferometer simulator for the computational design of gravitational wave detectors, 2026. \url{https://github.com/artificial-scientist-lab/Differometor}.
+
+\bibitem{voyager}
+R.~X.~Adhikari et al. A cryogenic silicon interferometer for gravitational-wave detection. \emph{Class.\ Quantum Grav.}\ 37, 165003 (2020).
+
+\bibitem{jax}
+J.~Bradbury et al. JAX: composable transformations of Python+NumPy programs, 2018. \url{https://github.com/jax-ml/jax}.
+
+\bibitem{freise}
+A.~Freise et al. Frequency-domain interferometer simulation with higher-order spatial modes. \emph{Class.\ Quantum Grav.}\ 21, S1067 (2004).
+
+\bibitem{krenn}
+M.~Krenn, Y.~Drori, R.~X.~Adhikari. Digital discovery of interferometric gravitational wave detectors. \emph{Phys.\ Rev.\ X} 15, 021012 (2025).
+
+\bibitem{giles}
+M.~B.~Giles, N.~A.~Pierce. An introduction to the adjoint approach to design. \emph{Flow Turbul.\ Combust.}\ 65, 393--415 (2000).
+
+\bibitem{haidar}
+A.~Haidar, T.~Dong, P.~Luszczek, S.~Tomov, J.~Dongarra. Batched matrix computations on hardware accelerators based on GPUs. \emph{Int.\ J.\ High Perform.\ Comput.\ Appl.}\ 29, 193--208 (2015).
+
+\bibitem{anderson}
+E.~Anderson, Y.~Saad. Solving sparse triangular linear systems on parallel computers. \emph{Int.\ J.\ High Speed Comput.}\ 1, 73--95 (1989).
+
+\bibitem{roofline}
+S.~Williams, A.~Waterman, D.~Patterson. Roofline: an insightful visual performance model for multicore architectures. \emph{Commun.\ ACM} 52(4), 65--76 (2009).
+
+\bibitem{volkov}
+V.~Volkov. Better performance at lower occupancy. \emph{GPU Technology Conference}, 2010.
+
+\bibitem{adam}
+D.~P.~Kingma, J.~Ba. Adam: a method for stochastic optimization. \emph{ICLR}, 2015.
+
+\bibitem{sh}
+K.~Jamieson, A.~Talwalkar. Non-stochastic best arm identification and hyperparameter optimization. \emph{AISTATS}, 2016.
+
+\bibitem{more}
+J.~J.~Mor\'e, D.~C.~Sorensen. Computing a trust region step. \emph{SIAM J.\ Sci.\ Stat.\ Comput.}\ 4, 553--572 (1983).
+
+\bibitem{nocedal}
+J.~Nocedal, S.~J.~Wright. \emph{Numerical Optimization}, 2nd ed., Springer, 2006.
+
+\bibitem{gww}
+D.~Aldous, U.~Vazirani. ``Go with the winners'' algorithms. \emph{FOCS}, 1994.
+
+\end{thebibliography}}
+
+\end{document}
