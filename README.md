@@ -4,6 +4,8 @@
 
 *Zhiyao Wang ([wangzhiyao2004@gmail.com](mailto:wangzhiyao2004@gmail.com)), Yuchen Yu*
 
+**[Technical Report (PDF)](report/main.pdf)** · **[LaTeX Source](report/main.tex)** · **[Donor Library (`v0.1.0`)](https://github.com/zywang-hust/learn2design-l2dsim/releases/tag/v0.1.0)** *(arXiv preprint forthcoming)*
+
 ---
 
 ## Overview
@@ -39,7 +41,7 @@ Learn2Design 2026 asks for an algorithm that designs a $3\times 3$ gravitational
 | 10 Official Hidden Topologies | **3rd / 110** | **−0.904 ± 0.012** (median −0.892, best −0.998) | 10/10 · 99.99% | 4,934 |
 | 50-Topology Top-10 Benchmark | **3rd / 10** | **−0.894 ± 0.005** | 50/50 · 99.996% | 5,120 |
 
-For full methodology, ablations, and latency analysis, see the technical report in [`report/main.tex`](report/main.tex).
+For full methodology, ablations, and latency analysis, see the **[technical report (PDF)](report/main.pdf)** ([LaTeX source](report/main.tex)).
 
 ---
 
@@ -180,7 +182,7 @@ python -m benchmarks.bench_fused <tid> --batch 32 --iters 50
 │   └── build_kernels.sh    # Convenience script to compile both CUDA XLA FFI .so files
 ├── tests/                  # Unit tests and numerical/FFI validation scripts
 ├── benchmarks/             # Fused kernel microbenchmarks
-└── report/                 # Technical report LaTeX source and figures
+└── report/                 # Technical report PDF, LaTeX source, and figures
 ```
 
 ---
